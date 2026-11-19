@@ -1,4 +1,5 @@
 certifi==2026.10.23
+Flask==3.1.2
 charset-normalizer==3.5.2
 hexdump==3.3
 idna==3.20

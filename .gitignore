@@ -4,5 +4,10 @@ __pycache__/
 .env
 .pytest_cache/
 data/cache/
+data/pyhunter_users.sqlite3
+data/pyhunter_users.sqlite3-shm
+data/pyhunter_users.sqlite3-wal
 reports/*
 !reports/.gitkeep
+!reports/project-documentation/
+!reports/project-documentation/**
