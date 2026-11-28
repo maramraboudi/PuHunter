@@ -11,3 +11,4 @@ reports/*
 !reports/.gitkeep
 !reports/project-documentation/
 !reports/project-documentation/**
+!reports/PyHunter_CyberOps_Academic_Report.pdf
