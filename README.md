@@ -18,8 +18,8 @@ PyHunter is a Python-based threat-hunting toolkit for extracting structured even
 Clone the repository and install its dependencies:
 
 ```bash
-git clone https://github.com/maramraboudi/PuHunter.git
-cd PuHunter
+git clone https://github.com/maramraboudi/PyHunter.git
+cd PyHunter
 python -m pip install -r requirements.txt
 ```
 
