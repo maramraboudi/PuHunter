@@ -72,16 +72,3 @@ Run the test suite from the repository root:
 ```bash
 python -m pytest
 ```
-
-## CyberOps academic report
-
-The 26-page report is available at
-[`reports/PyHunter_CyberOps_Academic_Report.pdf`](reports/PyHunter_CyberOps_Academic_Report.pdf).
-Its source generator uses the existing project screenshots and includes
-reserved areas for additional code screenshots. To regenerate it, install
-the optional PDF dependency and run:
-
-```bash
-python -m pip install -r requirements-report.txt
-python scripts/generate_cyberops_report.py
-```
