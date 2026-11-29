@@ -1,74 +1,194 @@
 # PyHunter
 
-PyHunter is a Python-based threat-hunting toolkit for extracting structured events from Linux authentication logs, Windows Security EVTX logs, and PCAP/PCAPNG network captures.
+PyHunter is a local-first threat-hunting and investigation toolkit for authorized PCAP/PCAPNG captures, Linux authentication logs, and Windows Security EVTX files. A shared Python pipeline powers the Flask dashboard and command-line interface (CLI), producing evidence-linked findings for analyst review.
 
-## Features
+> **Use only synthetic data or evidence you are explicitly authorized to analyze.** PyHunter is an academic and lab investigation aid. Alerts and heuristic scores are leads for review; they do not confirm compromise, attribute an actor, or perform containment.
 
-- Parse SSH authentication failures, invalid-user attempts, and successful logins from Linux `auth.log` files.
-- Extract failed logon events (Windows Event ID 4625) from EVTX files.
-- Extract IP network traffic, TCP/UDP ports, TCP flags, and DNS queries from PCAP/PCAPNG captures.
-- Return events as Python dictionaries for further analysis.
+## Cybersecurity dimensions
 
-## Requirements
+| Dimension | What PyHunter demonstrates |
+|---|---|
+| **Detection Engineering** | Validated external YAML rules; SSH and RDP brute-force, Windows failed-logon, port-scan, and high-entropy DNS detections; configurable thresholds, time windows, severity, and rule-based explanations. |
+| **Cyber Threat Intelligence** | Local JSON IOC matching, optional VirusTotal v3 lookups, a persistent SQLite TTL cache, and a default offline mode. |
+| **Digital Forensic Investigation** | Source-aware event normalization, raw-record retention, evidence references, packet and EVTX record numbers, timestamp-aware timelines, and SHA-256 file hashes. Hashes support integrity checks; by themselves they do **not** establish acquisition authenticity or a complete forensic chain of custody. |
+| **SOC Operations and Incident Response** | Finding correlation, MITRE ATT&CK context, explainable priority scoring, defensive recommendations, case-oriented reports, and an incident response procedure. PyHunter does not isolate hosts, block indicators, or otherwise contain incidents. |
 
-- Python 3.10 or later
+## How the architecture works
 
-## Installation
+The web dashboard and CLI use the same pipeline so the core analysis is consistent across both entry points.
 
-Clone the repository and install its dependencies:
+```mermaid
+flowchart TD
+    subgraph Inputs[Analyst-provided evidence]
+        P[PCAP / PCAPNG]
+        L[Linux auth.log]
+        E[Windows Security EVTX]
+    end
 
-```bash
-git clone https://github.com/maramraboudi/PyHunter.git
-cd PyHunter
-python -m pip install -r requirements.txt
+    P --> R[Source readers<br/>Scapy · auth.log parser · python-evtx]
+    L --> R
+    E --> R
+    R --> N[Normalize events<br/>common schema · stable event IDs · raw records]
+    N --> D[Detection engine<br/>validated YAML rules · explanations from loaded configuration]
+    D --> I[Threat intelligence<br/>local IOC feed · optional VirusTotal · SQLite cache]
+    I --> A[Investigation enrichment<br/>correlation · ATT&CK mapping · risk factors · recommendations]
+    A --> C[Evidence resolution and timeline<br/>event references · packet/record numbers · timezone-aware ordering]
+    C --> F[Report-ready case<br/>file provenance: name · size · SHA-256]
+
+    F --> W[Flask dashboard]
+    F --> CLI[CLI]
+    W --> OUT[JSON · CSV · standalone HTML]
+    CLI --> OUT2[JSON · standalone HTML]
 ```
 
-## Usage
+### Investigation and evidence handling
 
-The readers are available as Python functions:
+- Normalized event IDs are resolved back to human-readable source-specific fields. Reports show expandable normalized and original records when available, and identify related IDs that could not be resolved.
+- PCAP events include a one-based packet number when available; Windows EVTX records include their record number. These references help an analyst locate evidence in the supplied source file.
+- Each input file is listed with its name, size, and SHA-256 digest when hashing succeeds. The digest identifies the bytes PyHunter hashed. It does not prove who acquired the file, when it was acquired, that it was unchanged before hashing, or that custody was continuously controlled.
+- Timestamps with known timezone information are normalized and ordered in the investigation timeline. Events with missing or unknown timezone information are kept separate rather than presented as confidently chronological. For Linux `auth.log`, supply the year and timezone when known.
+- Detection explanations report configured thresholds and measurements from the rule used. High-entropy DNS is a heuristic, not proof of tunneling or command and control.
+- HTML output escapes evidence-derived text. VirusTotal lookups are opt-in; online indicator submissions may be added to VirusTotal's shared dataset. Do not submit confidential indicators.
+
+## Detection coverage
+
+Rules ship in [`pyhunter/rules/rules.yaml`](pyhunter/rules/rules.yaml) and are loaded with YAML `safe_load` and validated against supported detector types. Select a different rule file with `--rules` or `PYHUNTER_RULES`.
+
+| Rule | Behavior | Notes |
+|---|---|---|
+| `PYH-001` | SSH authentication brute-force pattern | Repeated failed SSH attempts from one source within a configured time window. |
+| `PYH-002` | Port scanning pattern | Distinct destination ports contacted by one source in a configured window. When TCP flags are available, initial SYN attempts are counted. |
+| `PYH-003` | Repeated Windows logon failures | Event ID 4625 failures grouped by source and time window. |
+| `PYH-004` | RDP brute-force pattern | Event ID 4625 with LogonType 10 (RemoteInteractive), grouped by source and time window. |
+| `PYH-005` | High-entropy DNS label | Configurable label-length and Shannon-entropy heuristic; investigate benign generated names as possible false positives. |
+
+See [Detection Rules](docs/DETECTION_RULES.md) for configuration and limitations. Supported detectors are explicit; YAML cannot define or execute arbitrary detection code.
+
+## Quick start
+
+Python 3.11 or later is required. The project has been verified with Python 3.12.10 on Windows.
+
+```powershell
+git clone https://github.com/maramraboudi/PyHunter.git
+cd PyHunter
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e .
+python -m pip install pytest
+```
+
+On macOS/Linux, create and activate the virtual environment with `python3 -m venv .venv` and `source .venv/bin/activate`.
+
+### Run a local web dashboard
+
+```powershell
+python app.py
+```
+
+Open [http://127.0.0.1:5000](http://127.0.0.1:5000), register a local account, and upload one or more evidence files. The web application supports PCAP/PCAPNG, Linux `.log`/`.txt`, Windows `.evtx`, and an optional custom JSON IOC feed. Flask limits each upload request body to 128 MiB total. The local user database is `data/pyhunter_users.sqlite3`; saved web reports are under `reports/`.
+
+The dashboard includes a sample library and a simulation panel. Project samples include a port-scan capture, authentication logs, a Windows Security EVTX sample, and a synthetic IOC feed. For public release, confirm provenance, licensing, and sanitization of every sample file, particularly binary EVTX data.
+
+### Run the CLI
+
+The CLI and web app call the same analysis pipeline. When both formats are selected (the default), the CLI writes `pyhunter-report.json` and `pyhunter-report.html` to `reports/`.
+
+```powershell
+python -m pyhunter.cli `
+  --pcap data/samples/sample.pcap `
+  --authlog data/samples/simulation_auth.log `
+  --year 2026 --timezone UTC `
+  --intelligence offline `
+  --output-dir reports
+```
+
+Analyze EVTX evidence with `--evtx path\to\Security.evtx`; use `--rules path\to\rules.yaml` for another validated rule configuration or `--ioc-feed path\to\iocs.json` for a local feed. Use `--json` or `--html` to write only that CLI format. CSV alert export is available from the web report library; the CLI currently writes JSON and HTML only.
+
+For online VirusTotal enrichment, create a local `.env` file from `.env.example` and set `VIRUSTOTAL_API_KEY`, then pass `--intelligence online` (or select online mode in the dashboard). Offline mode is the default and makes no VirusTotal requests. Private, reserved, synthetic, and invalid IP indicators are not submitted. Public IP or domain lookups disclose those indicators to an external service; respect organizational policy and VirusTotal's terms. Keep real credentials out of source control.
+
+### Use the readers directly
 
 ```python
 from pyhunter.ingestion.authlog_reader import read_authlog
 from pyhunter.ingestion.evtx_reader import read_evtx
 from pyhunter.ingestion.pcap_reader import read_pcap
 
-auth_events = read_authlog("data/samples/auth.log", year=2026)
+auth_events = read_authlog(
+    "data/samples/simulation_auth.log",
+    year=2026,
+    timezone_name="UTC",
+)
 windows_events = read_evtx("data/samples/Security.evtx")
 network_events = read_pcap("data/samples/sample.pcap")
-
-for event in auth_events:
-    print(event)
 ```
 
-## Web dashboard
+Reader functions return lists of event dictionaries. `auth.log` timestamps may remain unknown if year/timezone information is omitted. EVTX currently focuses on Windows failed-logon Event ID 4625. Refer to the rule and requirements documentation for detection and evidence limitations.
 
-Install the dependencies and start the local dashboard:
+## Reports and exports
 
-```bash
-python -m pip install -r requirements.txt
-python app.py
-```
+| Surface | Formats | Details |
+|---|---|---|
+| Dashboard report library | JSON, CSV, standalone HTML | JSON and HTML include investigation detail; CSV retains alert-oriented columns. Reports are scoped to the authenticated local account. |
+| CLI | JSON, standalone HTML | Writes both by default; `--json` and `--html` select one format. |
 
-Open [http://127.0.0.1:5000](http://127.0.0.1:5000), create a local account, and sign in. The first page explains PyHunter's purpose and analysis scope; continue to the dashboard to upload one or more PCAP/PCAPNG, Linux auth log, or Windows EVTX files. An optional IOC JSON feed can be supplied; otherwise the project feed at `data/intelligence/iocs.json` is used. Each run is saved under `reports/` and can be downloaded as JSON, CSV, or a standalone HTML report. The **Report library** keeps links to previous reports. User accounts are stored in `data/pyhunter_users.sqlite3`; passwords are stored as hashes.
+The report model includes findings, source-linked evidence, detection explanations, known-timezone timelines, unordered-event notices, intelligence views, provenance, and limitations. JSON retains the established top-level event/alert/summary content and adds investigation fields. The project does not generate Markdown reports.
 
-### Sample data and simulation
+## Technology stack
 
-Open **Sample library** from the welcome page or use **Browse sample files** on the dashboard to browse and download the examples. All downloadable examples are stored in `data/samples/`. They include port scan PCAP, Windows EVTX, basic and brute-force SSH logs, mixed and distributed login attempts, an IOC-linked SSH log, and the matching synthetic IOC JSON feed. Pair `sample_auth_ioc_match.log` with `sample_iocs.json` to try custom-feed enrichment.
-
-The dashboard's simulation panel can run any combination of the standard PCAP, synthetic SSH brute-force log, and Windows EVTX sample. The brute-force log produces a repeatable alert and matches the included test IOC feed. The samples are safe synthetic or project test data; analysis does not modify them.
-
-`read_authlog` uses the current year when `year` is omitted. Each reader returns a list of dictionaries. Missing input files raise `FileNotFoundError`; parsing errors in EVTX or PCAP input are reported as `RuntimeError`.
-
-The sample data is in [`data/samples/`](data/samples/). To regenerate the sample capture, run:
-
-```bash
-python scripts/generate_sample_pcap.py
-```
+| Area | Technologies |
+|---|---|
+| Language and packaging | Python 3.11+, setuptools, `pyproject.toml` console entry point |
+| Network evidence | Scapy |
+| Windows event evidence | python-evtx |
+| Rules and feeds | PyYAML, JSON |
+| Web application | Flask, Jinja templates, Werkzeug password hashing, CSRF validation |
+| Threat intelligence | VirusTotal v3 via Requests; SQLite TTL cache and local IOC feed |
+| Persistence and provenance | SQLite for local accounts/cache; SHA-256 via Python standard library |
+| Quality checks | pytest |
 
 ## Tests
 
-Run the test suite from the repository root:
+Run the tests from the repository root:
 
-```bash
-python -m pytest
+```powershell
+python -m pytest -q
 ```
+
+Latest local verification: **56 passed in 3.72 seconds** with Python 3.12.10 and pytest 9.2.0 on Windows. The tests exercise parsers, normalization, detection configuration and rules, mocked VirusTotal/cache behavior, offline behavior, evidence resolution, report escaping and compatibility, timestamps, provenance, dashboard behavior, and web CSRF/report ownership. No VirusTotal key or live service call is required for this suite. See [test notes](docs/TESTING.md).
+
+## Project layout
+
+```text
+app.py                      Flask dashboard and local account/report routes
+pyhunter/
+  cli.py                    Command-line entry point
+  ingestion/                PCAP, auth.log, and EVTX readers
+  normalization/            Common event schema and event identifiers
+  detection/                Detection engine and YAML rule validation
+  rules/                    Default YAML rules
+  intelligence/             Local IOC, VirusTotal, ATT&CK, correlation, risk
+  reporting/                Investigation model and JSON/CSV/HTML renderers
+templates/                  Dashboard and expandable finding evidence
+data/samples/               Project sample evidence
+data/intelligence/          Default local IOC feed
+docs/                       Architecture, requirements, rules, response, demo
+tests/                      Parser, pipeline, report, and web tests
+```
+
+## Academic deliverables and demonstrated skills
+
+The project includes a [requirements traceability matrix](docs/REQUIREMENTS_TRACEABILITY.md), [investigation report outline](docs/INVESTIGATION_REPORT.md), [incident response procedure](docs/INCIDENT_RESPONSE.md), [detection rule guide](docs/DETECTION_RULES.md), [architecture notes](docs/ARCHITECTURE.md), and [safe demo guide](docs/DEMO_GUIDE.md).
+
+Skills demonstrated include security log and packet parsing; event normalization; detection rule design and validation; IOC enrichment and API integration; evidence provenance and timestamp handling; ATT&CK mapping and alert correlation; explainable risk prioritization; secure web application patterns; CLI/package design; report generation; automated testing; and incident response documentation.
+
+## Publication readiness and attribution
+
+- The local `.env`, account database, intelligence cache, and generated reports are ignored by Git. `.env.example` contains placeholders only. A scan of tracked files found no API-key, access-token, or private-key patterns, and no `.env` file appears in the Git history examined for this checkout.
+- Sample PCAP, EVTX, log, and IOC data are tracked project assets. Before publishing or distributing them, verify that each is synthetic or authorized, sanitized, and licensed for redistribution. Avoid including real user logs, credentials, personal data, or confidential indicators in reports or commits.
+- The dashboard is designed for local academic use. Do not expose it directly to the public internet without a separate production security review and deployment hardening.
+- SHA-256 hashes are useful integrity identifiers but are not a substitute for acquisition records, secure evidence storage, access logs, signed manifests, or documented custody transfers.
+- Git history attributes commits to Maram Raboudi, with both personal-email and GitHub noreply identities. Review the public-facing email attribution before publication; changing historical commit identity requires deliberate history rewriting. No root `LICENSE` file was present in this checkout, so add an appropriate license before inviting reuse or redistribution.
+- `pyhunter.egg-info/` packaging metadata is tracked and currently modified alongside the implementation. Regenerate and review it from the final package configuration before creating a release, or stop tracking generated metadata if that is the project's packaging policy.
+
+Created by **Maram Raboudi and wejden cherif** for the CyberOps Project 2 academic work at TEK-UP University. See the [repository history](https://github.com/maramraboudi/PyHunter/commits/master) for commit-level attribution.

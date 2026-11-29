@@ -17,7 +17,7 @@ def read_pcap(file_path):
     try:
         with PcapReader(file_path) as packets:
 
-            for packet in packets:
+            for packet_number, packet in enumerate(packets, start=1):
 
                 # Extract timestamp
                 timestamp = datetime.fromtimestamp(
@@ -71,6 +71,7 @@ def read_pcap(file_path):
                         ).rstrip(".")
 
                 event = {
+                    "packet_number": packet_number,
                     "timestamp": timestamp,
                     "source": "pcap",
                     "event_type": "network_traffic",

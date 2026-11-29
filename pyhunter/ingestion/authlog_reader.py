@@ -2,6 +2,7 @@
 import re
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 SYSLOG_PATTERN = re.compile(
@@ -38,7 +39,7 @@ INVALID_USER = re.compile(
 )
 
 
-def read_authlog(file_path, year=None):
+def read_authlog(file_path, year=None, timezone_name=None):
     """
     Parse Linux authentication logs.
 
@@ -57,8 +58,10 @@ def read_authlog(file_path, year=None):
             f"Authentication log not found: {file_path}"
         )
 
-    if year is None:
-        year = datetime.now().year
+    try:
+        log_timezone = ZoneInfo(timezone_name) if timezone_name else None
+    except ZoneInfoNotFoundError as error:
+        raise ValueError(f"Unknown timezone: {timezone_name}") from error
 
     events = []
 
@@ -83,22 +86,20 @@ def read_authlog(file_path, year=None):
             fields = header.groupdict()
             message = fields["message"]
 
-            timestamp_text = (
-                f'{year} {fields["month"]} '
-                f'{fields["day"]} {fields["time"]}'
-            )
-
-            try:
-                timestamp = datetime.strptime(
-                    timestamp_text,
-                    "%Y %b %d %H:%M:%S"
-                ).isoformat()
-
-            except ValueError:
-                continue
+            timestamp_text = f'{fields["month"]} {fields["day"]} {fields["time"]}'
+            timestamp = None
+            if year is not None:
+                try:
+                    parsed_timestamp = datetime.strptime(f"{year} {timestamp_text}", "%Y %b %d %H:%M:%S")
+                    if log_timezone:
+                        parsed_timestamp = parsed_timestamp.replace(tzinfo=log_timezone)
+                    timestamp = parsed_timestamp.isoformat()
+                except ValueError:
+                    continue
 
             event = {
                 "timestamp": timestamp,
+                "syslog_timestamp": timestamp_text,
                 "source": "auth.log",
                 "event_type": "authentication_event",
                 "hostname": fields["hostname"],
@@ -110,7 +111,7 @@ def read_authlog(file_path, year=None):
                 "result": "unknown",
                 "raw_message": message,
                 "line_number": line_number,
-                "timestamp_timezone": "unknown"
+                "timestamp_timezone": timezone_name if timestamp is not None and timezone_name else "unknown"
             }
 
             failed = FAILED_PASSWORD.search(message)

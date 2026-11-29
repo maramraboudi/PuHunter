@@ -1,8 +1,5 @@
 """Local PyHunter web application, authentication, analysis, and exports."""
 
-import csv
-import hashlib
-import html
 import io
 import json
 import os
@@ -18,6 +15,9 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.utils import secure_filename
 
 from pyhunter.pipeline import run_full_pipeline
+from pyhunter.reporting.csv_exporter import render_csv_report
+from pyhunter.reporting.html_report import render_html_report
+from pyhunter.reporting.json_exporter import build_report
 
 ROOT = Path(__file__).resolve().parent
 REPORTS = ROOT / "reports"
@@ -41,6 +41,7 @@ app.secret_key = os.environ.get("PYHUNTER_SECRET_KEY") or secrets.token_hex(32)
 app.config["MAX_CONTENT_LENGTH"] = 128 * 1024 * 1024
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = os.environ.get("PYHUNTER_COOKIE_SECURE", "0") == "1"
 
 
 def _db():
@@ -75,6 +76,7 @@ def _save_upload(storage, kind, workdir):
 
 def _save_results(results):
     report_id = uuid.uuid4().hex[:12]
+    results["_owner_user_id"] = session.get("user_id")
     REPORTS.mkdir(exist_ok=True)
     (REPORTS / f"web_{report_id}.json").write_text(json.dumps(results, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
     return report_id
@@ -91,7 +93,17 @@ def _summary(results):
 
 @app.context_processor
 def inject_user():
-    return {"current_user": session.get("username")}
+    if "csrf_token" not in session:
+        session["csrf_token"] = secrets.token_urlsafe(32)
+    return {"current_user": session.get("username"), "csrf_token": session["csrf_token"]}
+
+
+@app.before_request
+def validate_csrf():
+    if request.method == "POST":
+        expected = session.get("csrf_token")
+        if not expected or not secrets.compare_digest(expected, request.form.get("csrf_token", "")):
+            abort(400, description="Invalid or missing CSRF token")
 
 
 @app.after_request
@@ -174,18 +186,25 @@ def index():
     if report_id and report_id.isalnum():
         report_path = REPORTS / f"web_{report_id}.json"
         if report_path.is_file():
-            results = json.loads(report_path.read_text(encoding="utf-8"))
+            stored_results = json.loads(report_path.read_text(encoding="utf-8"))
+            if stored_results.get("_owner_user_id") != session.get("user_id"):
+                abort(404)
+            results = build_report(stored_results)
     samples = {kind: (SAMPLES / name).is_file() for kind, name in SAMPLE_FILES.items()}
     return render_template("dashboard.html", results=results, summary=_summary(results) if results else None,
                            report_id=report_id, samples=samples)
 
 
-def _run_paths(paths, feed_path=None):
+def _run_paths(paths, feed_path=None, intelligence_mode="offline", authlog_year=None, authlog_timezone=None, evidence_names=None):
     return run_full_pipeline(
         pcap_path=str(paths.get("pcap")) if paths.get("pcap") else None,
         authlog_path=str(paths.get("authlog")) if paths.get("authlog") else None,
         evtx_path=str(paths.get("evtx")) if paths.get("evtx") else None,
         ioc_feed_path=str(feed_path or ROOT / "data" / "intelligence" / "iocs.json"),
+        intelligence_mode=intelligence_mode,
+        authlog_year=authlog_year,
+        authlog_timezone=authlog_timezone,
+        evidence_names=evidence_names,
     )
 
 
@@ -197,9 +216,17 @@ def analyze():
         with TemporaryDirectory(prefix="pyhunter-") as temp:
             workdir = Path(temp)
             paths = {kind: _save_upload(request.files.get(kind), kind, workdir) for kind in ALLOWED}
-            if not any(paths.values()):
+            evidence_names = {kind: secure_filename(request.files[kind].filename) for kind in ("pcap", "authlog", "evtx")
+                              if request.files.get(kind) and request.files[kind].filename}
+            if not any(paths.get(kind) for kind in ("pcap", "authlog", "evtx")):
                 raise ValueError("Choose at least one evidence file, or use the sample simulation below.")
-            results = _run_paths(paths, paths.get("ioc"))
+            mode = request.form.get("intelligence", "offline")
+            if mode not in {"offline", "online"}:
+                raise ValueError("Intelligence mode must be offline or online")
+            year_text = request.form.get("authlog_year", "").strip()
+            year = int(year_text) if year_text else None
+            results = _run_paths(paths, paths.get("ioc"), mode, year, request.form.get("authlog_timezone") or None,
+                                 evidence_names=evidence_names)
         return redirect(url_for("index", report=_save_results(results)))
     except Exception as exc:
         flash(str(exc), "error")
@@ -219,7 +246,9 @@ def simulate():
         flash("Sample file missing: " + ", ".join(missing), "error")
         return redirect(url_for("index"))
     try:
-        results = _run_paths(paths)
+        # The bundled synthetic fixture is documented as a UTC 2026 lab case.
+        results = _run_paths(paths, authlog_year=2026, authlog_timezone="UTC",
+                             evidence_names={kind: path.name for kind, path in paths.items()})
         return redirect(url_for("index", report=_save_results(results)))
     except Exception as exc:
         flash(f"Simulation failed: {exc}", "error")
@@ -256,6 +285,8 @@ def report_history():
         report_id = path.stem[4:]
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
+            if data.get("_owner_user_id") != session.get("user_id"):
+                continue
             items.append({"id": report_id, "date": datetime.fromtimestamp(path.stat().st_mtime).astimezone().strftime("%Y-%m-%d %H:%M"),
                           "events": len(data.get("events", [])), "alerts": len(data.get("alerts", []))})
         except (OSError, ValueError):
@@ -272,19 +303,15 @@ def download_report(report_id, kind):
     if not path.is_file():
         abort(404)
     results = json.loads(path.read_text(encoding="utf-8"))
+    if results.get("_owner_user_id") != session.get("user_id"):
+        abort(404)
     alerts = results.get("alerts", [])
     if kind == "json":
-        return send_file(path, as_attachment=True, download_name=f"pyhunter-report-{report_id}.json", mimetype="application/json")
+        exported = build_report(results)
+        return send_file(io.BytesIO(json.dumps(exported, indent=2, ensure_ascii=False, default=str).encode("utf-8")), as_attachment=True, download_name=f"pyhunter-report-{report_id}.json", mimetype="application/json")
     if kind == "csv":
-        output = io.StringIO(newline="")
-        fields = ["alert_id", "rule_id", "title", "severity", "source_ip", "event_count", "first_seen", "last_seen", "description"]
-        writer = csv.DictWriter(output, fieldnames=fields, extrasaction="ignore")
-        writer.writeheader()
-        writer.writerows(alerts)
-        return send_file(io.BytesIO(output.getvalue().encode("utf-8-sig")), as_attachment=True, download_name=f"pyhunter-alerts-{report_id}.csv", mimetype="text/csv")
-    rows = "".join("<tr>" + "".join(f"<td>{html.escape(str(a.get(k, '')))}</td>" for k in ("severity", "title", "source_ip", "event_count", "description")) + "</tr>" for a in alerts)
-    generated = datetime.now(timezone.utc).isoformat()
-    doc = f"<!doctype html><html><head><meta charset='utf-8'><title>PyHunter report</title><style>body{{font:15px Arial;margin:40px;color:#18243a}}h1{{color:#5835a6}}table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #d8e0e9;padding:10px;text-align:left}}th{{background:#f1edfa}}</style></head><body><h1>PyHunter Threat Hunting Report</h1><p>Generated {generated}</p><p>{len(results.get('events', []))} events | {len(alerts)} alerts</p><table><thead><tr><th>Severity</th><th>Finding</th><th>Source IP</th><th>Events</th><th>Details</th></tr></thead><tbody>{rows or '<tr><td colspan="5">No alerts detected.</td></tr>'}</tbody></table></body></html>"
+        return send_file(io.BytesIO(render_csv_report(results).encode("utf-8-sig")), as_attachment=True, download_name=f"pyhunter-alerts-{report_id}.csv", mimetype="text/csv")
+    doc = render_html_report(results)
     return send_file(io.BytesIO(doc.encode("utf-8")), as_attachment=True, download_name=f"pyhunter-report-{report_id}.html", mimetype="text/html")
 
 

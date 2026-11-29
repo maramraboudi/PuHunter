@@ -79,17 +79,21 @@ def normalize_pcap_event(event: dict) -> dict:
     timestamp, timestamp_timezone = normalize_timestamp(
         first_value(event, "timestamp", "time")
     )
-
     protocol = first_value(event, "protocol", "transport_protocol")
     protocol = str(protocol).upper() if protocol else None
 
+    # Packet numbers are display provenance; exclude them from the historical
+    # event-ID input so adding traceability does not change existing IDs.
+    identity_event = {key: value for key, value in event.items() if key != "packet_number"}
     normalized = {
-        "event_id": generate_event_id("pcap", event),
+        "event_id": generate_event_id("pcap", identity_event),
         "timestamp": timestamp,
         "timestamp_timezone": timestamp_timezone,
         "source_type": "pcap",
         "event_category": "network",
         "event_type": "network_connection",
+        "packet_number": first_value(event, "packet_number"),
+        "evidence_ref": first_value(event, "evidence_ref"),
         "source_ip": normalize_ip(
             first_value(event, "src_ip", "source_ip", "src")
         ),
@@ -121,6 +125,14 @@ def normalize_authlog_event(event: dict) -> dict:
     timestamp, timestamp_timezone = normalize_timestamp(
         first_value(event, "timestamp", "time")
     )
+    declared_timezone = event.get("timestamp_timezone")
+    if timestamp_timezone == "unknown" and declared_timezone not in (None, "", "unknown") and timestamp:
+        try:
+            from zoneinfo import ZoneInfo
+            parsed = datetime.fromisoformat(timestamp).replace(tzinfo=ZoneInfo(str(declared_timezone)))
+            timestamp, timestamp_timezone = normalize_timestamp(parsed)
+        except (ValueError, KeyError):
+            pass
 
     result = str(
         first_value(event, "result", "event_type", "status") or ""
@@ -140,6 +152,7 @@ def normalize_authlog_event(event: dict) -> dict:
         "source_type": "linux_auth",
         "event_category": "authentication",
         "event_type": "ssh_authentication",
+        "evidence_ref": first_value(event, "evidence_ref"),
         "source_ip": normalize_ip(
             first_value(event, "source_ip", "src_ip", "ip")
         ),
@@ -176,15 +189,19 @@ def normalize_evtx_event(event: dict) -> dict:
         event, "username", "target_username", "TargetUserName"
     )
 
+    # EVTX record numbers are traceability metadata; keep the established ID
+    # stable when this optional reference is available.
+    identity_event = {key: value for key, value in event.items() if key != "record_id"}
     normalized = {
-        "event_id": generate_event_id("windows_evtx", event),
+        "event_id": generate_event_id("windows_evtx", identity_event),
         "timestamp": timestamp,
         "timestamp_timezone": timestamp_timezone,
         "source_type": "windows_evtx",
         "event_category": "authentication",
         "event_type": "windows_logon_failure",
+        "evidence_ref": first_value(event, "evidence_ref"),
         "source_ip": normalize_ip(
-            first_value(event, "ip_address", "source_ip", "ip")
+            first_value(event, "ip_address", "source_ip", "src_ip", "ip")
         ),
         "destination_ip": None,
         "source_port": None,
@@ -204,6 +221,7 @@ def normalize_evtx_event(event: dict) -> dict:
                 event, "authentication_package"
             ),
             "process_name": first_value(event, "process_name"),
+            "target_domain": first_value(event, "target_domain"),
         },
     }
 

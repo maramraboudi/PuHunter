@@ -17,6 +17,7 @@ def test_read_evtx():
         assert "username" in event
         assert "src_ip" in event
         assert "logon_type" in event
+        assert "record_id" in event
 
 
 def test_missing_evtx():

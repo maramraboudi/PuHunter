@@ -32,6 +32,10 @@ def read_evtx(file_path):
 
                 try:
                     root = ET.fromstring(record.xml())
+                    try:
+                        record_id = record.record_num()
+                    except (AttributeError, TypeError, ValueError):
+                        record_id = None
 
                     system = root.find("e:System", NS)
                     event_data = root.find("e:EventData", NS)
@@ -85,6 +89,7 @@ def read_evtx(file_path):
                                 data[name] = item.text
 
                     event = {
+                        "record_id": record_id,
                         "timestamp": timestamp,
                         "source": "Security.evtx",
                         "event_type": "authentication_failure",

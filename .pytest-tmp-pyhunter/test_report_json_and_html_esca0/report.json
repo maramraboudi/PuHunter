@@ -1,0 +1,62 @@
+{
+  "generated_at": "2026-11-29T16:58:35.073598+00:00",
+  "summary": {
+    "total_events": 0,
+    "total_alerts": 1,
+    "unresolved_evidence_references": 0
+  },
+  "evidence_sources": [],
+  "evidence_files": [],
+  "events": [],
+  "alerts": [
+    {
+      "rule_id": "X",
+      "title": "<script>alert(1)</script>",
+      "description": "<b>evidence</b>",
+      "severity": "low",
+      "attack_mapping": {
+        "mapped": false,
+        "techniques": []
+      },
+      "risk_assessment": {},
+      "correlation": {
+        "correlated": false,
+        "reason": "Not available",
+        "source_types": []
+      },
+      "recommendations": [],
+      "evidence_records": [],
+      "unresolved_event_ids": [],
+      "unresolved_event_count": 0,
+      "detection_explanation": {
+        "rule_id": "X",
+        "threshold": null,
+        "window_minutes": null,
+        "source_ip": "Not available",
+        "kind": "other",
+        "observed_event_count": 0,
+        "summary": "The rule matched the evidence listed below; its detector-specific explanation is unavailable."
+      },
+      "related_timeline": [],
+      "related_timeline_unordered": [],
+      "intelligence_view": {
+        "mode": "offline",
+        "virustotal": [],
+        "local_ioc_matches": []
+      }
+    }
+  ],
+  "analysis": {},
+  "timeline": [],
+  "timeline_unordered": [],
+  "timeline_metadata": {
+    "ordered_count": 0,
+    "unordered_count": 0,
+    "ordering_basis": "UTC instants only; unknown-timezone timestamps are excluded"
+  },
+  "limitations": [
+    "Heuristic alerts require analyst validation.",
+    "Events with missing, invalid, or timezone-naive timestamps are not placed in chronological order.",
+    "VirusTotal results may be unavailable and are not proof of compromise."
+  ]
+}

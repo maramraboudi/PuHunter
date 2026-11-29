@@ -34,10 +34,12 @@ def test_read_pcap(tmp_path):
     assert events[0]["dst_ip"] == "192.168.1.10"
     assert events[0]["protocol"] == "TCP"
     assert events[0]["dst_port"] == 22
+    assert events[0]["packet_number"] == 1
 
     assert events[1]["protocol"] == "UDP"
     assert events[1]["dst_port"] == 53
     assert events[1]["dns_query"] == "example.com"
+    assert events[1]["packet_number"] == 2
 
 
 def test_missing_pcap():

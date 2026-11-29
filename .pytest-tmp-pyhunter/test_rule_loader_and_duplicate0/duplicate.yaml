@@ -1,0 +1,17 @@
+rules:
+  - rule_id: X
+    title: one
+    enabled: true
+    data_source: pcap
+    detection_type: port_scan
+    threshold: 1
+    window_minutes: 1
+    severity: low
+  - rule_id: X
+    title: one
+    enabled: true
+    data_source: pcap
+    detection_type: port_scan
+    threshold: 1
+    window_minutes: 1
+    severity: low

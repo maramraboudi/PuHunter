@@ -48,7 +48,7 @@ def correlate_alert(alert, events, window_minutes=10):
         for event in seed_events
     ]
 
-    seed_times = [value for value in seed_times if value]
+    seed_times = [value for value in seed_times if value and value.utcoffset() is not None]
 
     if not seed_times:
         return {
@@ -67,7 +67,7 @@ def correlate_alert(alert, events, window_minutes=10):
 
         timestamp = parse_time(event.get("timestamp"))
 
-        if timestamp is None:
+        if timestamp is None or timestamp.utcoffset() is None:
             continue
 
         for seed_time in seed_times:
